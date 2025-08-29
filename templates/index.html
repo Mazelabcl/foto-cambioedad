@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Face Re-aging App</title>
+    <link href="https://cdn.replit.com/agent/bootstrap-agent-dark-theme.min.css" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <style>
+        .upload-area {
+            border: 2px dashed var(--bs-border-color);
+            border-radius: 0.375rem;
+            padding: 3rem 2rem;
+            text-align: center;
+            transition: border-color 0.15s ease-in-out;
+            cursor: pointer;
+        }
+        .upload-area:hover {
+            border-color: var(--bs-primary);
+        }
+        .upload-area.dragover {
+            border-color: var(--bs-primary);
+            background-color: var(--bs-primary-bg-subtle);
+        }
+        .result-image {
+            max-width: 100%;
+            height: auto;
+            border-radius: 0.375rem;
+            box-shadow: 0 0.125rem 0.25rem rgba(0, 0, 0, 0.075);
+        }
+        .age-input {
+            width: 100px;
+        }
+        .comparison-container {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 1rem;
+            margin-top: 2rem;
+        }
+        @media (max-width: 768px) {
+            .comparison-container {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container py-5">
+        <div class="row justify-content-center">
+            <div class="col-lg-8">
+                <!-- Header -->
+                <div class="text-center mb-5">
+                    <h1 class="display-4 mb-3">
+                        <i class="fas fa-magic text-primary me-3"></i>
+                        Face Re-aging
+                    </h1>
+                    <p class="lead text-muted">
+                        Transform faces across ages while preserving clothing and pose using AI
+                    </p>
+                </div>
+
+                <!-- Upload Form -->
+                <div class="card mb-4">
+                    <div class="card-body">
+                        <form id="ageForm" enctype="multipart/form-data">
+                            <!-- Image Upload Area -->
+                            <div class="mb-4">
+                                <label class="form-label fw-bold">
+                                    <i class="fas fa-image me-2"></i>
+                                    Select Face Image
+                                </label>
+                                <div class="upload-area" id="uploadArea">
+                                    <input type="file" id="imageInput" name="image" accept="image/*" required style="display: none;">
+                                    <div id="uploadContent">
+                                        <i class="fas fa-cloud-upload-alt fa-3x text-muted mb-3"></i>
+                                        <p class="mb-2">Click to select an image or drag and drop</p>
+                                        <small class="text-muted">PNG, JPG, GIF up to 16MB</small>
+                                    </div>
+                                    <div id="imagePreview" style="display: none;">
+                                        <img id="previewImg" class="result-image mb-3" alt="Preview">
+                                        <p class="mb-0">
+                                            <button type="button" class="btn btn-outline-secondary btn-sm" id="changeImage">
+                                                <i class="fas fa-edit me-1"></i>
+                                                Change Image
+                                            </button>
+                                        </p>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Age Controls -->
+                            <div class="row mb-4">
+                                <div class="col-md-6">
+                                    <label for="sourceAge" class="form-label fw-bold">
+                                        <i class="fas fa-user me-2"></i>
+                                        Current Age
+                                    </label>
+                                    <input type="number" class="form-control age-input" id="sourceAge" name="source_age" 
+                                           min="1" max="100" value="25" required>
+                                    <div class="form-text">Age of the person in the image</div>
+                                </div>
+                                <div class="col-md-6">
+                                    <label for="targetAge" class="form-label fw-bold">
+                                        <i class="fas fa-calendar-alt me-2"></i>
+                                        Target Age
+                                    </label>
+                                    <input type="number" class="form-control age-input" id="targetAge" name="target_age" 
+                                           min="1" max="100" value="60" required>
+                                    <div class="form-text">Desired age for transformation</div>
+                                </div>
+                            </div>
+
+                            <!-- Submit Button -->
+                            <div class="d-grid">
+                                <button type="submit" class="btn btn-primary btn-lg" id="submitBtn">
+                                    <i class="fas fa-magic me-2"></i>
+                                    Transform Face
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+
+                <!-- Loading State -->
+                <div id="loading" class="card" style="display: none;">
+                    <div class="card-body text-center">
+                        <div class="spinner-border text-primary mb-3" role="status">
+                            <span class="visually-hidden">Loading...</span>
+                        </div>
+                        <h5 class="card-title">Processing Image</h5>
+                        <p class="card-text text-muted">
+                            This may take 30-60 seconds. Please wait while the AI transforms the face...
+                        </p>
+                    </div>
+                </div>
+
+                <!-- Results -->
+                <div id="results" style="display: none;">
+                    <div class="card">
+                        <div class="card-header">
+                            <h5 class="card-title mb-0">
+                                <i class="fas fa-check-circle text-success me-2"></i>
+                                Transformation Complete
+                            </h5>
+                        </div>
+                        <div class="card-body">
+                            <div id="resultContent"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Error Display -->
+                <div id="error" class="alert alert-danger" style="display: none;" role="alert">
+                    <i class="fas fa-exclamation-triangle me-2"></i>
+                    <span id="errorMessage"></span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+        // DOM elements
+        const uploadArea = document.getElementById('uploadArea');
+        const imageInput = document.getElementById('imageInput');
+        const uploadContent = document.getElementById('uploadContent');
+        const imagePreview = document.getElementById('imagePreview');
+        const previewImg = document.getElementById('previewImg');
+        const changeImageBtn = document.getElementById('changeImage');
+        const ageForm = document.getElementById('ageForm');
+        const loading = document.getElementById('loading');
+        const results = document.getElementById('results');
+        const error = document.getElementById('error');
+        const errorMessage = document.getElementById('errorMessage');
+        const submitBtn = document.getElementById('submitBtn');
+
+        // File upload handling
+        uploadArea.addEventListener('click', () => {
+            if (uploadContent.style.display !== 'none') {
+                imageInput.click();
+            }
+        });
+
+        changeImageBtn.addEventListener('click', () => {
+            imageInput.click();
+        });
+
+        imageInput.addEventListener('change', handleFileSelect);
+
+        // Drag and drop functionality
+        uploadArea.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            uploadArea.classList.add('dragover');
+        });
+
+        uploadArea.addEventListener('dragleave', () => {
+            uploadArea.classList.remove('dragover');
+        });
+
+        uploadArea.addEventListener('drop', (e) => {
+            e.preventDefault();
+            uploadArea.classList.remove('dragover');
+            
+            const files = e.dataTransfer.files;
+            if (files.length > 0) {
+                imageInput.files = files;
+                handleFileSelect();
+            }
+        });
+
+        function handleFileSelect() {
+            const file = imageInput.files[0];
+            if (file) {
+                // Validate file type
+                if (!file.type.startsWith('image/')) {
+                    showError('Please select a valid image file.');
+                    return;
+                }
+
+                // Validate file size (16MB)
+                if (file.size > 16 * 1024 * 1024) {
+                    showError('File size must be less than 16MB.');
+                    return;
+                }
+
+                // Show preview
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    previewImg.src = e.target.result;
+                    uploadContent.style.display = 'none';
+                    imagePreview.style.display = 'block';
+                };
+                reader.readAsDataURL(file);
+
+                // Clear any previous errors
+                hideError();
+            }
+        }
+
+        // Form submission
+        ageForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            
+            // Validate form
+            if (!imageInput.files[0]) {
+                showError('Please select an image first.');
+                return;
+            }
+
+            const sourceAge = parseInt(document.getElementById('sourceAge').value);
+            const targetAge = parseInt(document.getElementById('targetAge').value);
+
+            if (sourceAge < 1 || sourceAge > 100 || targetAge < 1 || targetAge > 100) {
+                showError('Age values must be between 1 and 100.');
+                return;
+            }
+
+            // Show loading state
+            showLoading();
+            hideError();
+            hideResults();
+
+            const formData = new FormData(ageForm);
+
+            try {
+                const response = await fetch('/age_face', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const data = await response.json();
+
+                if (data.success) {
+                    showResults(data);
+                } else {
+                    showError(data.error || 'An error occurred while processing the image.');
+                }
+            } catch (err) {
+                console.error('Request failed:', err);
+                showError('Network error. Please check your connection and try again.');
+            } finally {
+                hideLoading();
+            }
+        });
+
+        function showLoading() {
+            loading.style.display = 'block';
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Processing...';
+        }
+
+        function hideLoading() {
+            loading.style.display = 'none';
+            submitBtn.disabled = false;
+            submitBtn.innerHTML = '<i class="fas fa-magic me-2"></i>Transform Face';
+        }
+
+        function showResults(data) {
+            const sourceAge = data.source_age || document.getElementById('sourceAge').value;
+            const targetAge = data.target_age || document.getElementById('targetAge').value;
+            
+            const resultContent = document.getElementById('resultContent');
+            resultContent.innerHTML = `
+                <div class="comparison-container">
+                    <div class="text-center">
+                        <h6 class="text-muted mb-3">Original (Age ${sourceAge})</h6>
+                        <img src="${previewImg.src}" class="result-image" alt="Original image">
+                    </div>
+                    <div class="text-center">
+                        <h6 class="text-muted mb-3">Transformed (Age ${targetAge})</h6>
+                        <img src="${data.result_image}" class="result-image" alt="Transformed image">
+                    </div>
+                </div>
+                <div class="text-center mt-4">
+                    <a href="${data.result_image}" download="aged_face_${targetAge}.jpg" class="btn btn-outline-primary">
+                        <i class="fas fa-download me-2"></i>
+                        Download Result
+                    </a>
+                </div>
+            `;
+            results.style.display = 'block';
+        }
+
+        function hideResults() {
+            results.style.display = 'none';
+        }
+
+        function showError(message) {
+            errorMessage.textContent = message;
+            error.style.display = 'block';
+        }
+
+        function hideError() {
+            error.style.display = 'none';
+        }
+    </script>
+</body>
+</html>
