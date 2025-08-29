@@ -5,6 +5,7 @@ import requests
 from flask import Flask, render_template, request, jsonify
 from PIL import Image
 from io import BytesIO
+from gradio_client import Client, handle_file
 
 # Configure logging for debugging
 logging.basicConfig(level=logging.DEBUG)
@@ -25,14 +26,6 @@ def index():
 def age_face():
     """Process face re-aging request"""
     try:
-        # Validate that HF_TOKEN is available
-        if not HF_TOKEN:
-            app.logger.error("HF_TOKEN not found in environment variables")
-            return jsonify({
-                'success': False, 
-                'error': 'Hugging Face API token not configured. Please set HF_TOKEN in environment variables.'
-            })
-
         # Get form data
         if 'image' not in request.files:
             return jsonify({'success': False, 'error': 'No image file provided'})
@@ -40,6 +33,9 @@ def age_face():
         image_file = request.files['image']
         if image_file.filename == '':
             return jsonify({'success': False, 'error': 'No image file selected'})
+
+        # Note: We now use Gradio Client instead of direct API, so HF_TOKEN is not required
+        app.logger.info(f"Face aging request received for image: {image_file.filename}")
 
         # Get age parameters
         try:
@@ -52,10 +48,15 @@ def age_face():
         if not (1 <= source_age <= 100) or not (1 <= target_age <= 100):
             return jsonify({'success': False, 'error': 'Age values must be between 1 and 100'})
 
-        # Validate image file
+        # Save uploaded file temporarily
+        import tempfile
+        temp_file = None
         try:
-            # Read and validate image
+            # Create temporary file for the uploaded image
+            temp_file = tempfile.NamedTemporaryFile(delete=False, suffix='.jpg')
+            image_file.seek(0)  # Reset file pointer
             image_data = image_file.read()
+            
             if len(image_data) == 0:
                 return jsonify({'success': False, 'error': 'Empty image file'})
             
@@ -63,99 +64,58 @@ def age_face():
             img = Image.open(BytesIO(image_data))
             img.verify()
             
-            # Convert to base64 for API
-            image_b64 = base64.b64encode(image_data).decode('utf-8')
-            
-        except Exception as e:
-            app.logger.error(f"Image validation error: {str(e)}")
-            return jsonify({'success': False, 'error': 'Invalid image file. Please upload a valid image.'})
+            # Save to temporary file
+            temp_file.write(image_data)
+            temp_file.close()
 
-        # Prepare API request
-        API_URL = "https://api-inference.huggingface.co/models/timroelofs123/face_re-aging"
-        headers = {
-            "Authorization": f"Bearer {HF_TOKEN}",
-            "Content-Type": "application/json"
-        }
-        
-        # Determine image format
-        image_format = image_file.content_type or 'image/jpeg'
-        if not image_format.startswith('image/'):
-            image_format = 'image/jpeg'
-        
-        payload = {
-            "inputs": {
-                "image": f"data:{image_format};base64,{image_b64}",
-                "source_age": source_age,
-                "target_age": target_age
-            }
-        }
+            app.logger.info(f"Processing age change: {source_age} -> {target_age}")
+            app.logger.info(f"Using Gradio client to connect to Face Aging service")
 
-        app.logger.info(f"Making API request to {API_URL}")
-        app.logger.info(f"Processing age change: {source_age} -> {target_age}")
-
-        # Make API request
-        try:
-            response = requests.post(API_URL, headers=headers, json=payload, timeout=60)
-            app.logger.info(f"API response status: {response.status_code}")
+            # Use Gradio Client to connect to the Face Aging space
+            client = Client("Robys01/Face-Aging")
             
-            if response.status_code == 200:
-                # Process successful response
-                result_image = response.content
-                if len(result_image) == 0:
-                    return jsonify({'success': False, 'error': 'Empty response from API'})
-                
-                result_b64 = base64.b64encode(result_image).decode('utf-8')
-                
-                return jsonify({
-                    'success': True,
-                    'result_image': f"data:image/jpeg;base64,{result_b64}",
-                    'source_age': source_age,
-                    'target_age': target_age
-                })
+            # Call the face aging function
+            result = client.predict(
+                image=handle_file(temp_file.name),
+                source_age=source_age,
+                target_age=target_age,
+                api_name="/predict"
+            )
             
-            elif response.status_code == 503:
-                return jsonify({
-                    'success': False, 
-                    'error': 'Model is currently loading. Please try again in a few moments.'
-                })
+            app.logger.info(f"Gradio client response received")
             
-            elif response.status_code == 401:
-                return jsonify({
-                    'success': False, 
-                    'error': 'Invalid Hugging Face API token. Please check your configuration.'
-                })
-            
-            elif response.status_code == 429:
-                return jsonify({
-                    'success': False, 
-                    'error': 'API rate limit exceeded. Please try again later.'
-                })
-            
+            # Read the result image and convert to base64
+            if result and os.path.exists(result):
+                with open(result, 'rb') as result_file:
+                    result_image_data = result_file.read()
+                    result_b64 = base64.b64encode(result_image_data).decode('utf-8')
+                    
+                    return jsonify({
+                        'success': True,
+                        'result_image': f"data:image/jpeg;base64,{result_b64}",
+                        'source_age': source_age,
+                        'target_age': target_age
+                    })
             else:
-                app.logger.error(f"API error: {response.status_code} - {response.text}")
                 return jsonify({
                     'success': False, 
-                    'error': f'API request failed with status {response.status_code}. Please try again.'
+                    'error': 'Failed to process image. Please try again.'
                 })
                 
-        except requests.exceptions.Timeout:
+        except Exception as e:
+            app.logger.error(f"Gradio client error: {str(e)}")
             return jsonify({
                 'success': False, 
-                'error': 'Request timed out. The model might be busy. Please try again.'
+                'error': f'Face aging service error: {str(e)}. Please try again.'
             })
         
-        except requests.exceptions.ConnectionError:
-            return jsonify({
-                'success': False, 
-                'error': 'Unable to connect to Hugging Face API. Please check your internet connection.'
-            })
-        
-        except requests.exceptions.RequestException as e:
-            app.logger.error(f"Request error: {str(e)}")
-            return jsonify({
-                'success': False, 
-                'error': 'Network error occurred. Please try again.'
-            })
+        finally:
+            # Clean up temporary file
+            if temp_file and os.path.exists(temp_file.name):
+                try:
+                    os.unlink(temp_file.name)
+                except:
+                    pass
             
     except Exception as e:
         app.logger.error(f"Unexpected error in age_face: {str(e)}")
