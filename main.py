@@ -76,16 +76,39 @@ def age_face():
             
             # Call the face aging function
             result = client.predict(
-                image=handle_file(temp_file.name),
+                image_path=handle_file(temp_file.name),
                 source_age=source_age,
                 target_age=target_age,
                 api_name="/predict"
             )
             
-            app.logger.info(f"Gradio client response received")
+            app.logger.info(f"Gradio client response received: {type(result)}")
             
             # Read the result image and convert to base64
-            if result and os.path.exists(result):
+            # The result is a dict with 'path' key containing the file path
+            if result and isinstance(result, dict) and 'path' in result:
+                result_path = result['path']
+                app.logger.info(f"Result image path: {result_path}")
+                
+                if os.path.exists(result_path):
+                    with open(result_path, 'rb') as result_file:
+                        result_image_data = result_file.read()
+                        result_b64 = base64.b64encode(result_image_data).decode('utf-8')
+                        
+                        return jsonify({
+                            'success': True,
+                            'result_image': f"data:image/jpeg;base64,{result_b64}",
+                            'source_age': source_age,
+                            'target_age': target_age
+                        })
+                else:
+                    app.logger.error(f"Result file does not exist: {result_path}")
+                    return jsonify({
+                        'success': False, 
+                        'error': 'Result file not found. Please try again.'
+                    })
+            elif result and isinstance(result, str) and os.path.exists(result):
+                # Fallback if result is a simple string path
                 with open(result, 'rb') as result_file:
                     result_image_data = result_file.read()
                     result_b64 = base64.b64encode(result_image_data).decode('utf-8')
@@ -97,6 +120,7 @@ def age_face():
                         'target_age': target_age
                     })
             else:
+                app.logger.error(f"Unexpected result format: {result}")
                 return jsonify({
                     'success': False, 
                     'error': 'Failed to process image. Please try again.'
